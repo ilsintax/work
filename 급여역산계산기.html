@@ -99,7 +99,7 @@
     <div class="w-full max-w-4xl mx-auto p-4">
         <div class="bg-white rounded-2xl shadow-lg p-8">
             <header class="text-center mb-8">
-                <h1 class="text-3xl font-bold text-gray-800">급여 역산 계산기(26년1월 최종업데이트)</h1>
+                <h1 class="text-3xl font-bold text-gray-800">급여 역산 계산기(26년12월 최종업데이트)</h1>
                 <p class="text-gray-500 mt-2">목표 실수령액을 입력하시면, 세전 급여를 계산해 드립니다.</p>
             </header>
 
@@ -117,13 +117,31 @@
                             <input type="number" id="dependents" value="1" min="1" class="w-full p-3 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-blue-500 transition">
                         </div>
                         <div>
-                            <label for="taxYearSelect" class="block text-sm font-medium text-gray-600 mb-1">적용 세액표</label>
+                            <label for="childCount" class="block text-sm font-medium text-gray-600 mb-1">8세 이상 20세 이하 자녀 수</label>
+                            <input type="number" id="childCount" value="0" min="0" class="w-full p-3 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-blue-500 transition">
+                            <p class="text-xs text-gray-400 mt-1">부양가족 수에 포함된 자녀 중 해당 나이인 자녀(간이세액표 자녀 공제)</p>
+                        </div>
+                        <div>
+                            <label for="payMonth" class="block text-sm font-medium text-gray-600 mb-1">지급 연월</label>
+                            <input type="month" id="payMonth" class="w-full p-3 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-blue-500 transition">
+                            <p class="text-xs text-gray-400 mt-1">고르면 세액표(지급한 달 기준)와 보험 요율이 자동 선택됩니다. 보험료를 전월분으로 공제하는 회사는 아래 보험 요율을 그 보험료 해당 월로 직접 고르세요.</p>
+                        </div>
+                        <div>
+                            <label for="taxYearSelect" class="block text-sm font-medium text-gray-600 mb-1">적용 세액표 (원천징수 시점)</label>
                             <select id="taxYearSelect" class="w-full p-3 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-blue-500 transition">
-                                <option value="간이세액표_2024.csv" selected>2024년 귀속(2025년)</option>
-                                <option value="간이세액표_2023.csv">2023년 귀속(미지원)</option>
+                                <option value="20260301" selected>2026.3.1 이후 지급분 (현행)</option>
+                                <option value="20240301">2024.3.1 ~ 2026.2.28 지급분</option>
+                                <option value="20230228">2023.2.28 ~ 2024.2.29 지급분</option>
                             </select>
                         </div>
+                        <div class="md:col-span-2">
+                            <label for="rateSetSelect" class="block text-sm font-medium text-gray-600 mb-1">4대보험 요율 (보험료 해당 월)</label>
+                            <select id="rateSetSelect" class="w-full p-3 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-blue-500 transition"></select>
+                        </div>
                     </div>
+                    <div id="editionNote" class="mt-3 text-sm text-gray-600 bg-blue-50 rounded-lg p-3"></div>
+                    <div id="monthWarning" class="mt-2 text-sm text-red-600 hidden"></div>
+                    <p class="mt-2 text-sm text-gray-500">간이세액표 원본 표: <a href="./간이세액표_판별.xlsx" download class="text-blue-600 underline">엑셀(3개 판, 판별 안내 포함)</a> · CSV <a href="./간이세액표_20260301.csv" download class="text-blue-600 underline">2026.3.1~</a> / <a href="./간이세액표_20240301.csv" download class="text-blue-600 underline">2024.3.1~</a> / <a href="./간이세액표_20230228.csv" download class="text-blue-600 underline">2023.2.28~</a></p>
                     <div class="mt-6">
                         <h3 class="text-lg font-medium text-gray-600 mb-3">비과세 항목 (월 기준)</h3>
                         <div class="grid grid-cols-1 sm:grid-cols-2 gap-6">
@@ -271,8 +289,128 @@ const SETTINGS = {
     },
     nonTaxableLimits: { meal: 200000, car: 200000, child: 200000, RAndD: 200000 },
     // 간이세액표는 CSV 파일로부터 동적으로 로드됩니다.
-    simplifiedTaxTable: [] 
+    simplifiedTaxTable: []
 };
+
+// --- 간이세액표 판(소득세법 시행령 별표2) ---
+// 본표(월급여액·가족수별 금액)는 세 판이 같고, 8세 이상 20세 이하 자녀 처리만 다르다.
+const TAX_EDITIONS = {
+    '20260301': {
+        from: '2026-03', to: null,
+        file: '간이세액표_20260301.csv',
+        childMode: 'deduct', child1: 20830, child2: 45830, childExtra: 33330,
+        note: '2026.2.27 개정 별표2(대통령령 제36129호), 2026.3.1 이후 원천징수분부터. 자녀 공제: 1명 20,830원 / 2명 45,830원 / 3명 이상 45,830원 + 2명 초과 1명당 33,330원.'
+    },
+    '20240301': {
+        from: '2024-03', to: '2026-02',
+        file: '간이세액표_20240301.csv',
+        childMode: 'deduct', child1: 12500, child2: 29160, childExtra: 25000,
+        note: '2024.2.29 개정 별표2(대통령령 제34265호), 2024.3.1 ~ 2026.2.28 원천징수분. 자녀 공제: 1명 12,500원 / 2명 29,160원 / 3명 이상 29,160원 + 2명 초과 1명당 25,000원.'
+    },
+    '20230228': {
+        from: '2023-02', to: '2024-02',
+        file: '간이세액표_20230228.csv',
+        childMode: 'add',
+        note: '2023.2.28 개정 별표2(대통령령 제33267호), 2023.2.28 ~ 2024.2.29 원천징수분. 자녀가 있으면 "가족 수 + 자녀 수" 칸의 세액을 적용.'
+    }
+};
+
+// --- 4대보험 요율 묶음(근로자 부담분) ---
+// 건강보험 기준 상·하한 = 보수월액보험료 상·하한(고시) ÷ 건강보험료율. 장기요양은 건강보험료에 곱하는 비율.
+const RATE_SETS = [
+    { key: '2027-01', from: '2027-01', to: '2027-06', label: '2027.1 ~ 2027.6',
+      pension: 0.05, pensionMin: 410000, pensionMax: 6590000,
+      health: 0.03595, healthMin: 280390, healthMax: 127725731, care: 0.1390, careLabel: '13.90%',
+      employment: 0.009,
+      note: '국민연금 10%(근로자 5%), 건강 7.19%(동결), 장기요양 0.9994%(건강보험료의 13.90%). 2027년 건강보험 상·하한 고시 전이라 2026년 값을 썼습니다. 고용보험 2027년 정부안 1.0%는 미확정이라 현행 0.9%.' },
+    { key: '2027-01-emp10', from: null, to: null, label: '2027.1 ~ (고용보험 1.0% 정부안 — 미확정, 직접 선택할 때만)',
+      pension: 0.05, pensionMin: 410000, pensionMax: 6590000,
+      health: 0.03595, healthMin: 280390, healthMax: 127725731, care: 0.1390, careLabel: '13.90%',
+      employment: 0.010,
+      note: '고용보험 근로자 1.0%는 2027년 정부안(시행령 개정 미공포, 미확정)입니다. 시뮬레이션용.' },
+    { key: '2026-11', from: '2026-11', to: '2026-12', label: '2026.11 ~ 2026.12',
+      pension: 0.0475, pensionMin: 410000, pensionMax: 6590000,
+      health: 0.03595, healthMin: 280390, healthMax: 127725731, care: 0.1314, careLabel: '13.14%',
+      employment: 0.009,
+      note: '2026년 11월분부터 장기요양 = 건강보험료 × 13.14%(노인장기요양보험법 제9조 개정). 연금 기준소득월액 41만~659만(2026.7~2027.6).' },
+    { key: '2026-07', from: '2026-07', to: '2026-10', label: '2026.7 ~ 2026.10',
+      pension: 0.0475, pensionMin: 410000, pensionMax: 6590000,
+      health: 0.03595, healthMin: 280390, healthMax: 127725731, care: 0.9448 / 7.19, careLabel: '0.9448%÷7.19%',
+      employment: 0.009,
+      note: '장기요양 = 건강보험료 × 0.9448/7.19(10월분까지 방식). 연금 기준소득월액 41만~659만.' },
+    { key: '2026-01', from: '2026-01', to: '2026-06', label: '2026.1 ~ 2026.6',
+      pension: 0.0475, pensionMin: 400000, pensionMax: 6370000,
+      health: 0.03595, healthMin: 280390, healthMax: 127725731, care: 0.9448 / 7.19, careLabel: '0.9448%÷7.19%',
+      employment: 0.009,
+      note: '국민연금 9.5%(근로자 4.75%), 건강 7.19%, 장기요양 0.9448%. 건강 상·하한: 보험료 9,183,480원 / 20,160원(고시 제2025-222호).' },
+    { key: '2025-07', from: '2025-07', to: '2025-12', label: '2025.7 ~ 2025.12',
+      pension: 0.045, pensionMin: 400000, pensionMax: 6370000,
+      health: 0.03545, healthMin: 278985, healthMax: 127056982, care: 0.9182 / 7.09, careLabel: '0.9182%÷7.09%',
+      employment: 0.009,
+      note: '국민연금 9%(근로자 4.5%), 건강 7.09%, 장기요양 0.9182%. 건강 상·하한: 보험료 9,008,340원 / 19,780원(고시 제2024-289호).' },
+    { key: '2025-01', from: '2025-01', to: '2025-06', label: '2025.1 ~ 2025.6',
+      pension: 0.045, pensionMin: 390000, pensionMax: 6170000,
+      health: 0.03545, healthMin: 278985, healthMax: 127056982, care: 0.9182 / 7.09, careLabel: '0.9182%÷7.09%',
+      employment: 0.009,
+      note: '국민연금 9%(근로자 4.5%), 기준소득월액 39만~617만. 건강 7.09%, 장기요양 0.9182%. 건강 상·하한: 보험료 9,008,340원 / 19,780원(고시 제2024-289호).' }
+];
+
+function pct(rate) { return (Math.round(rate * 1e6) / 1e4) + '%'; }
+
+// 선택한 요율 묶음을 SETTINGS와 화면 입력칸에 반영
+function applyRateSet(key) {
+    const rs = RATE_SETS.find(r => r.key === key);
+    if (!rs) return;
+    const ir = SETTINGS.insuranceRates;
+    ir.nationalPension.rate = rs.pension; ir.nationalPension.displayRate = pct(rs.pension);
+    ir.nationalPension.minMonthlySalary = rs.pensionMin; ir.nationalPension.maxMonthlySalary = rs.pensionMax;
+    ir.healthInsurance.rate = rs.health; ir.healthInsurance.displayRate = pct(rs.health);
+    ir.healthInsurance.longTermCareRate = rs.care; ir.healthInsurance.longTermCareDisplayRate = rs.careLabel;
+    ir.healthInsurance.minMonthlySalary = rs.healthMin; ir.healthInsurance.maxMonthlySalary = rs.healthMax;
+    ir.employmentInsurance.rate = rs.employment; ir.employmentInsurance.displayRate = pct(rs.employment);
+    const setVal = (id, v) => { const el = document.getElementById(id); if (el) el.value = v.toLocaleString(); };
+    setVal('pensionmin', rs.pensionMin); setVal('pensionmax', rs.pensionMax);
+    setVal('healthmin', rs.healthMin); setVal('healthmax', rs.healthMax);
+    const setLabel = (id, text) => { const el = document.getElementById(id); if (el) el.textContent = text; };
+    setLabel('pensionRateLabel', `요율 기준 (근로자 ${ir.nationalPension.displayRate})`);
+    setLabel('healthRateLabel', `요율 기준 (근로자 ${ir.healthInsurance.displayRate})`);
+    setLabel('careRateLabel', `요율 기준 (건강보험료의 ${rs.careLabel})`);
+    setLabel('employmentRateLabel', `요율 기준 (근로자 ${ir.employmentInsurance.displayRate})`);
+    updateResultTitles();
+    updateEditionNote();
+}
+
+function updateEditionNote() {
+    const ed = TAX_EDITIONS[document.getElementById('taxYearSelect').value];
+    const rs = RATE_SETS.find(r => r.key === document.getElementById('rateSetSelect').value);
+    const el = document.getElementById('editionNote');
+    if (!el) return;
+    el.innerHTML = `<b>세액표</b>: ${ed ? ed.note : ''}<br><b>보험 요율</b>: ${rs ? rs.note : ''}`;
+}
+
+// 지급 연월로 세액표 판·요율 묶음 자동 선택
+function applyPayMonth() {
+    const ym = document.getElementById('payMonth').value; // 'YYYY-MM'
+    const warn = document.getElementById('monthWarning');
+    if (!ym) return;
+    let edKey = Object.keys(TAX_EDITIONS).find(k => {
+        const e = TAX_EDITIONS[k];
+        return ym >= e.from && (!e.to || ym <= e.to);
+    });
+    let rsKey = (RATE_SETS.find(r => r.from && ym >= r.from && ym <= r.to) || {}).key;
+    const msgs = [];
+    if (!edKey) { edKey = ym < '2023-02' ? '20230228' : '20260301'; msgs.push('이 달에 맞는 세액표가 없어 가장 가까운 판을 골랐습니다(2023.2.28 이전 지급분은 지원하지 않음).'); }
+    if (!rsKey) { rsKey = ym < '2025-01' ? '2025-01' : '2027-01'; msgs.push('이 달에 맞는 보험 요율 묶음이 없어 가장 가까운 것을 골랐습니다. 요율을 직접 확인하세요.'); }
+    if (ym === '2023-02') msgs.push('2023.2.28 지급분은 2023.2.28판, 그 전 지급분은 이전 판(지원 안 함)입니다.');
+    warn.textContent = msgs.join(' ');
+    warn.classList.toggle('hidden', msgs.length === 0);
+    const ts = document.getElementById('taxYearSelect');
+    if (ts.value !== edKey) { ts.value = edKey; loadTaxTable(); }
+    const rss = document.getElementById('rateSetSelect');
+    rss.value = rsKey;
+    applyRateSet(rsKey);
+    if (!document.getElementById('step3').classList.contains('hidden') && isTaxTableReady) runCalculation();
+}
 
 // --- 애플리케이션 상태 ---
 let isTaxTableReady = false;
@@ -285,7 +423,20 @@ document.addEventListener('DOMContentLoaded', function() {
     loadTaxTable(); 
 
     // 연도 선택 변경 시 파일 다시 로드
-    taxYearSelect.addEventListener('change', loadTaxTable);
+    taxYearSelect.addEventListener('change', () => { loadTaxTable(); updateEditionNote(); });
+
+    // 요율 묶음 목록 만들기
+    const rateSetSelect = document.getElementById('rateSetSelect');
+    RATE_SETS.forEach(r => {
+        const opt = document.createElement('option');
+        opt.value = r.key; opt.textContent = r.label;
+        rateSetSelect.appendChild(opt);
+    });
+    rateSetSelect.addEventListener('change', () => {
+        applyRateSet(rateSetSelect.value);
+        if (!document.getElementById('step3').classList.contains('hidden') && isTaxTableReady) runCalculation();
+    });
+    document.getElementById('payMonth').addEventListener('change', applyPayMonth);
 
     const insuranceSettingsContainer = document.getElementById('insuranceSettings');
     function createSettingControl(id, name, displayRate, limits = {}, rateLabelPrefix = '근로자') {
@@ -295,7 +446,7 @@ document.addEventListener('DOMContentLoaded', function() {
             <p class="font-bold text-lg text-gray-800">${name}</p>
             <div class="flex items-center space-x-4 mt-3">
                 <input type="radio" id="${id}Rate" name="${id}Type" value="rate" class="h-4 w-4 text-blue-600 border-gray-300 focus:ring-blue-500" checked>
-                <label for="${id}Rate" class="text-sm">요율 기준 (${rateLabelPrefix} ${displayRate})</label>
+                <label for="${id}Rate" id="${id}RateLabel" class="text-sm">요율 기준 (${rateLabelPrefix} ${displayRate})</label>
                 <input type="radio" id="${id}Fixed" name="${id}Type" value="fixed" class="h-4 w-4 text-blue-600 border-gray-300 focus:ring-blue-500">
                 <label for="${id}Fixed" class="text-sm">고정 금액 (EDI)</label>
             </div>
@@ -344,21 +495,31 @@ document.addEventListener('DOMContentLoaded', function() {
     createFixedDeductionControl('otherDeduction', '기타 공제', '0');
 
     document.getElementById('calculateBtn').addEventListener('click', runCalculation);
+
+    // 처음 열 때: 이번 달을 지급 연월로 넣고 세액표·요율 자동 선택
+    const now = new Date();
+    document.getElementById('payMonth').value = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`;
+    applyPayMonth();
     updateResultTitles();
+    updateEditionNote();
 });
 
 // --- 데이터 로딩 및 파싱 함수 ---
+let taxTableRequestId = 0;
 async function loadTaxTable() {
+    const myRequest = ++taxTableRequestId; // 빠르게 바꿀 때 늦게 온 이전 판이 덮어쓰지 않게
     isTaxTableReady = false; // 로딩 시작 시 상태 초기화
     hideStatus();
-    const fileName = document.getElementById('taxYearSelect').value;
-    
+    const edition = TAX_EDITIONS[document.getElementById('taxYearSelect').value];
+    const fileName = edition ? edition.file : '간이세액표_20260301.csv';
+
     try {
         const response = await fetch('./' + fileName); // Fix: Explicitly define as relative path
         if (!response.ok) {
             throw new Error(`HTTP error! status: ${response.status}`);
         }
         const csvText = await response.text();
+        if (myRequest !== taxTableRequestId) return;
         parseCsvData(csvText);
         console.log(`${fileName} 로딩 및 파싱 완료.`);
     } catch (error) {
@@ -407,6 +568,10 @@ function formatNumber(input) {
     let value = input.value.replace(/,/g, '');
     input.value = isNaN(value) || value === '' ? '' : parseInt(value, 10).toLocaleString();
 }
+// 10원 미만 버림. 0.009 같은 소수 곱셈의 부동소수 오차(899.9999…→890)를 막으려고 소수 6자리에서 먼저 반올림
+function floor10(x) {
+    return Math.floor(Math.round(x * 1e6) / 1e6 / 10) * 10;
+}
 function parseNumber(str) {
     return parseInt(String(str).replace(/,/g, ''), 10) || 0;
 }
@@ -447,83 +612,132 @@ function getDeductions(grossPay, dependents) {
     if (document.querySelector('input[name="pensionType"]:checked').value === 'rate') {
         pensionBase = Math.max(parseNumber(document.getElementById('pensionmin').value), Math.min(taxablePay, parseNumber(document.getElementById('pensionmax').value)));
         const roundedPensionBase = Math.floor(pensionBase / 1000) * 1000;
-        pension = Math.floor((roundedPensionBase * nationalPension.rate) / 10) * 10;
+        pension = floor10(roundedPensionBase * nationalPension.rate);
     } else {
         pension = parseNumber(document.getElementById('pensionFixedAmount').value);
     }
     
     if (document.querySelector('input[name="healthType"]:checked').value === 'rate') {
         healthBase = Math.max(parseNumber(document.getElementById('healthmin').value), Math.min(taxablePay, parseNumber(document.getElementById('healthmax').value)));
-        health = Math.floor(healthBase * healthInsurance.rate / 10) * 10;
+        health = floor10(healthBase * healthInsurance.rate);
     } else {
         health = parseNumber(document.getElementById('healthFixedAmount').value);
     }
 
     if (document.querySelector('input[name="careType"]:checked').value === 'rate') {
-        care = Math.floor(health * healthInsurance.longTermCareRate / 10) * 10;
+        care = floor10(health * healthInsurance.longTermCareRate);
     } else {
         care = parseNumber(document.getElementById('careFixedAmount').value);
     }
 
     if (document.querySelector('input[name="employmentType"]:checked').value === 'rate') {
-        employment = Math.floor(taxablePay * employmentInsurance.rate / 10) * 10;
+        employment = floor10(taxablePay * employmentInsurance.rate);
     } else {
         employment = parseNumber(document.getElementById('employmentFixedAmount').value);
     }
 
     const otherDeduction = parseNumber(document.getElementById('otherDeduction').value);
 
-    let incomeTax = 0;
-    const taxablePayInWon = taxablePay; 
-    const dependentIndex = Math.max(0, Math.min(dependents - 1, 10));
+    const childCount = Math.max(0, parseNumber(document.getElementById('childCount').value));
+    const incomeTax = computeIncomeTax(taxablePay, dependents, childCount);
 
-    if (taxablePayInWon >= 10000000) {
-        const taxAt10MData = SETTINGS.simplifiedTaxTable.find(r => r.min === 10000000);
-        const taxAt10M = taxAt10MData ? taxAt10MData.tax[dependentIndex] : 1516850;
-
-        if (taxablePayInWon <= 14000000) {
-            incomeTax = taxAt10M + ((taxablePayInWon - 10000000) * 0.98 * 0.35) + 25000;
-        } else if (taxablePayInWon <= 28000000) {
-            incomeTax = taxAt10M + 1397000 + ((taxablePayInWon - 14000000) * 0.98 * 0.38);
-        } else if (taxablePayInWon <= 30000000) {
-            incomeTax = taxAt10M + 6610600 + ((taxablePayInWon - 28000000) * 0.98 * 0.40);
-        } else if (taxablePayInWon <= 45000000) {
-            incomeTax = taxAt10M + 7394600 + ((taxablePayInWon - 30000000) * 0.40);
-        } else if (taxablePayInWon <= 87000000) {
-            incomeTax = taxAt10M + 13394600 + ((taxablePayInWon - 45000000) * 0.42);
-        } else {
-            incomeTax = taxAt10M + 31034600 + ((taxablePayInWon - 87000000) * 0.45);
-        }
-    } else {
-        const taxData = SETTINGS.simplifiedTaxTable.find(row => taxablePayInWon >= row.min && taxablePayInWon < row.max);
-        incomeTax = (taxData && taxData.tax[dependentIndex] !== undefined) ? taxData.tax[dependentIndex] : 0;
-    }
-    incomeTax = Math.floor(incomeTax / 10) * 10;
-
-    const localTax = Math.floor(incomeTax * 0.1 / 10) * 10;
+    const localTax = floor10(incomeTax * 0.1);
     const totalDeduction = pension + health + care + employment + incomeTax + localTax + otherDeduction;
     
     return { grossPay, nonTaxable: totalNonTaxable, taxable: taxablePay, pension, health, care, employment, otherDeduction, incomeTax, localTax, totalDeduction, netPay: grossPay - totalDeduction, pensionBase, healthBase };
 }
 
-function findGrossPay(targetNetPay, dependents) {
-    let grossGuess = targetNetPay * 1.15;
-    let lastGuess = 0;
-    
-    for (let i = 0; i < 50; i++) {
-        let deductions = getDeductions(grossGuess, dependents);
-        let netPay = deductions.netPay;
-        let diff = targetNetPay - netPay;
-        
-        if (Math.abs(diff) < 10) return deductions;
-        if (Math.round(grossGuess) === Math.round(lastGuess)) return deductions;
-        
-        lastGuess = grossGuess;
-        let adjustment = diff * 0.9;
-        if (Math.abs(diff) < 1000) adjustment = diff;
-        grossGuess += adjustment;
+// 가족 수 칸(1~11)별 간이세액표 금액: 1천만원 이하는 표, 초과는 별표2 계산식
+function taxByColumn(taxablePay, col) {
+    const idx = col - 1; // 0~10
+    if (taxablePay > 10000000) {
+        const row10M = SETTINGS.simplifiedTaxTable.find(r => r.min === 10000000);
+        if (!row10M) return 0;
+        const base = row10M.tax[idx];
+        const p = taxablePay;
+        if (p <= 14000000) return base + (p - 10000000) * 0.98 * 0.35 + 25000;
+        if (p <= 28000000) return base + 1397000 + (p - 14000000) * 0.98 * 0.38;
+        if (p <= 30000000) return base + 6610600 + (p - 28000000) * 0.98 * 0.40;
+        if (p <= 45000000) return base + 7394600 + (p - 30000000) * 0.40;
+        if (p <= 87000000) return base + 13394600 + (p - 45000000) * 0.42;
+        return base + 31034600 + (p - 87000000) * 0.45;
     }
-    return getDeductions(grossGuess, dependents);
+    if (taxablePay === 10000000) {
+        const row10M = SETTINGS.simplifiedTaxTable.find(r => r.min === 10000000);
+        return row10M ? row10M.tax[idx] : 0;
+    }
+    const taxData = SETTINGS.simplifiedTaxTable.find(row => taxablePay >= row.min && taxablePay < row.max);
+    return (taxData && taxData.tax[idx] !== undefined) ? taxData.tax[idx] : 0;
+}
+
+// 공제대상가족 수 n명의 세액(11명 초과: 11명 세액 - (10명 세액 - 11명 세액) × 초과 인원, 별표2 제4호)
+function taxByFamily(taxablePay, n) {
+    if (n <= 11) return taxByColumn(taxablePay, Math.max(1, n));
+    const t10 = taxByColumn(taxablePay, 10), t11 = taxByColumn(taxablePay, 11);
+    return Math.max(0, t11 - (t10 - t11) * (n - 11));
+}
+
+// 근로소득세(간이세액표) — 선택한 판의 자녀 처리 포함, 10원 미만 버림
+function computeIncomeTax(taxablePay, dependents, childCount) {
+    const ed = TAX_EDITIONS[document.getElementById('taxYearSelect').value] || TAX_EDITIONS['20260301'];
+    let tax;
+    if (ed.childMode === 'add') {
+        tax = taxByFamily(taxablePay, dependents + childCount);
+    } else {
+        tax = floor10(taxByFamily(taxablePay, dependents));
+        let childDeduct = 0;
+        if (childCount === 1) childDeduct = ed.child1;
+        else if (childCount >= 2) childDeduct = ed.child2 + Math.max(0, childCount - 2) * ed.childExtra;
+        tax = Math.max(0, tax - childDeduct);
+    }
+    tax = floor10(tax);
+    // 소액부징수(소득세법 제86조제1호): 근로소득 원천징수세액이 1천원 미만이면 징수하지 않음
+    if (tax < 1000) tax = 0;
+    return tax;
+}
+
+// 세전 급여 역산(원 단위 정수).
+// 공제액은 보통 세전 급여가 늘면 줄지 않으므로 세전 급여 1원당 실수령액은 최대 1원만 늘어난다.
+// 그래서 이분 탐색으로 찾은 "실수령액 < 목표 → 실수령액 >= 목표" 경계 금액은 실수령액이 목표와 정확히 같다.
+// 세액표 구간 경계(특히 1천만원 초과 계산식)에서는 실수령액이 잠깐 줄어 같은 실수령액이 여러 세전 금액에서
+// 나올 수 있으므로, 아래쪽 30,000원 범위에서 실수령액이 목표와 "정확히 같은" 가장 작은 금액을 고른다.
+// (가족 11명 초과 규칙처럼 세액이 급여와 반대로 움직이는 드문 경우 정확한 금액이 없을 수 있어, 그때는
+//  주변 30,000원에서 정확한 금액을 찾고, 없으면 목표 이상인 가장 가까운 금액을 돌려준다.)
+function findGrossPay(targetNetPay, dependents) {
+    const net = g => getDeductions(g, dependents).netPay;
+    if (net(0) >= targetNetPay) return getDeductions(0, dependents);
+    let lo = 0, hi = Math.max(1000, Math.ceil(targetNetPay * 1.2));
+    let guard = 0;
+    while (net(hi) < targetNetPay && guard++ < 60) { lo = hi; hi *= 2; }
+    while (hi - lo > 1) {
+        const mid = Math.floor((lo + hi) / 2);
+        if (net(mid) >= targetNetPay) hi = mid; else lo = mid;
+    }
+    const WINDOW = 30000;
+    let exact = net(hi) === targetNetPay ? hi : null;
+    if (exact === null) { // 드문 경우: 위쪽에서 정확한 금액 찾기
+        for (let g = hi + 1; g <= hi + WINDOW; g++) { if (net(g) === targetNetPay) { exact = g; break; } }
+    }
+    if (exact === null) return getDeductions(hi, dependents);
+    const smallestBelow = (x) => {
+        for (let g = Math.max(0, x - WINDOW); g < x; g++) {
+            if (net(g) === targetNetPay) return g;
+        }
+        return x;
+    };
+    exact = smallestBelow(exact);
+    // 과세급여 1천만원 경계: 초과분 계산식에서 세액이 25,000원 이상 한꺼번에 늘어 30,000원 범위로는 부족할 수 있음
+    // → 과세급여가 정확히 1천만원인 세전 금액에서 이미 목표에 닿으면 그 아래에서 다시 찾는다.
+    const g10 = 10000000 + getDeductions(10000000, dependents).nonTaxable;
+    if (exact > g10 && net(g10) >= targetNetPay) {
+        let a = 0, b = g10;
+        while (b - a > 1) {
+            const m = Math.floor((a + b) / 2);
+            if (net(m) >= targetNetPay) b = m; else a = m;
+        }
+        if (net(b) === targetNetPay) exact = Math.min(exact, smallestBelow(b));
+    }
+    return getDeductions(exact, dependents);
 }
 
 
@@ -547,6 +761,11 @@ function runCalculation() {
 
     if (targetNetPay <= 0 || dependents <= 0) {
         alert('목표 실수령액과 부양가족 수를 정확히 입력해주세요.');
+        return;
+    }
+    const childCount = parseNumber(document.getElementById('childCount').value);
+    if (childCount < 0 || childCount > dependents - 1) {
+        alert('8세 이상 20세 이하 자녀 수는 부양가족 수(본인 포함)에 포함된 인원이어야 합니다. 부양가족 수 - 1 이하로 입력해주세요.');
         return;
     }
     const statusEl = document.getElementById('status');
@@ -579,7 +798,8 @@ function runCalculation() {
         document.getElementById('deductIncomeTax').textContent = `${result.incomeTax.toLocaleString()}원`;
         document.getElementById('deductLocalTax').textContent = `${result.localTax.toLocaleString()}원`;
         document.getElementById('resultTotalDeduction').textContent = `${result.totalDeduction.toLocaleString()}원`;
-        document.getElementById('resultFinalNetPay').textContent = `${Math.round(result.netPay).toLocaleString()}원`;
+        document.getElementById('resultFinalNetPay').textContent = `${Math.round(result.netPay).toLocaleString()}원`
+            + (Math.round(result.netPay) !== targetNetPay ? ' (목표와 정확히 맞는 세전 금액이 없어 가장 가까운 금액)' : '');
         
         const pensionBaseInfo = document.getElementById('pensionBaseInfo');
         if (result.pensionBase !== null) {
@@ -626,7 +846,9 @@ function showPreview(areaId) {
     header.className = 'text-center mb-6';
     const targetNet = getEl('resultTargetNet').textContent;
     const taxYearText = getEl('taxYearSelect').options[getEl('taxYearSelect').selectedIndex].text;
-    header.innerHTML = `<h1 class="text-2xl font-bold">급여 역산 계산 결과 (${taxYearText})</h1><p class="text-gray-600 mt-2">목표 실수령액: ${targetNet}원</p>`;
+    const rateText = getEl('rateSetSelect').options[getEl('rateSetSelect').selectedIndex].text;
+    const famText = `부양가족 ${getEl('dependents').value}명(본인 포함), 8세 이상 20세 이하 자녀 ${getEl('childCount').value}명`;
+    header.innerHTML = `<h1 class="text-2xl font-bold">급여 역산 계산 결과 (${taxYearText})</h1><p class="text-gray-600 mt-2">목표 실수령액: ${targetNet}원 · ${famText} · 보험 요율: ${rateText}</p>`;
     
     const previewBody = getEl('preview-body');
     previewBody.innerHTML = '';
