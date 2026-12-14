@@ -2,8 +2,8 @@
 // 이 파일을 저장소의 dictionary/institutions.js 와 교체해 올리면 팀 전체에 적용됩니다.
 // 아래 { } 안은 순수 JSON 입니다.
 (function (root) { root.BANKBOOK_DICTIONARY = {
-  "version": 34,
-  "updatedAt": "2026-11-19T06:18:32.788Z",
+  "version": 37,
+  "updatedAt": "2026-12-14T03:51:16.558Z",
   "source": "reference/stockbalance/index.html BrokerAutoMapper (2026-11-10 추출)",
   "abbreviations": [
     {
@@ -1241,11 +1241,16 @@
               ]
             },
             "depositTypes": [
-              "이용료입금"
+              "이용료입금",
+              "이체입금"
             ],
             "removalTypes": [
               "청약입고",
               "타사출고"
+            ],
+            "withdrawalTypes": [
+              "수수료출금",
+              "청약"
             ]
           },
           {
@@ -1292,9 +1297,13 @@
         ],
         "shared": {
           "depositTypes": [
-            "이용료입금"
+            "이용료입금",
+            "이체입금"
           ],
-          "withdrawalTypes": [],
+          "withdrawalTypes": [
+            "수수료출금",
+            "청약"
+          ],
           "removalTypes": [
             "청약입고",
             "타사출고"
@@ -1355,14 +1364,28 @@
               ]
             },
             "removalTypes": [
+              "이율변경",
               "타사이체출고"
+            ],
+            "depositTypes": [
+              "은행이체입금"
+            ],
+            "withdrawalTypes": [
+              "공모주출금",
+              "청약수수료"
             ]
           }
         ],
         "shared": {
-          "depositTypes": [],
-          "withdrawalTypes": [],
+          "depositTypes": [
+            "은행이체입금"
+          ],
+          "withdrawalTypes": [
+            "공모주출금",
+            "청약수수료"
+          ],
           "removalTypes": [
+            "이율변경",
             "타사이체출고"
           ]
         }
@@ -2370,16 +2393,83 @@
                 "비고"
               ]
             }
+          },
+          {
+            "columns": {
+              "dateCol": [
+                "거래일자"
+              ],
+              "tradeTypeCol": [
+                "적요명"
+              ],
+              "amountCol": [
+                "거래금액"
+              ],
+              "balanceCol": [
+                "예수금잔고"
+              ],
+              "feeCol": [
+                "수수료"
+              ],
+              "taxCol": [
+                "제세금"
+              ],
+              "stockNameCol": [
+                "종목명"
+              ],
+              "stockQtyCol": [
+                "거래수량"
+              ],
+              "unitPriceCol": [
+                "단가"
+              ],
+              "stockBalanceCol": [
+                "유가증권잔고"
+              ]
+            },
+            "signature": [
+              "거래일자",
+              "거래구분",
+              "종목코드",
+              "거래수량",
+              "거래금액",
+              "수수료",
+              "미수미납발생",
+              "처리지점",
+              "적요명",
+              "종목명",
+              "단가",
+              "반영금액",
+              "제세금",
+              "예수금잔고",
+              "상대계좌",
+              "받는분통장표시",
+              "신용대출일",
+              "총변제금",
+              "총연체료",
+              "신용이자",
+              "유가증권잔고"
+            ],
+            "depositTypes": [
+              "공모주입고"
+            ],
+            "withdrawalTypes": [],
+            "removalTypes": [
+              "이체,타사대체출고"
+            ]
           }
         ],
         "shared": {
           "depositTypes": [
+            "공모주입고",
             "이체,입금"
           ],
           "withdrawalTypes": [
             "공모주기관납입출금"
           ],
-          "removalTypes": []
+          "removalTypes": [
+            "이체,타사대체출고"
+          ]
         }
       },
       {
@@ -4580,6 +4670,31 @@
         "국내 대신증권: 추가 적요 거래상대명",
         "국내 대신증권: 거래종류 분류 갱신 (입금 5 · 출금 6 · 제거 4)",
         "국내 대신증권: 현금매도를 이 형식에서만 입금으로(증권사 공통 분류에서는 제외 — 형식2는 제거 유지)"
+      ]
+    },
+    {
+      "version": 35,
+      "at": "2026-12-14T03:44:30.307Z",
+      "changes": [
+        "국내 삼성증권: 거래종류 분류 갱신 (입금 2 · 출금 2 · 제거 2)",
+        "국내 삼성증권: 증권사 공통 분류 갱신"
+      ]
+    },
+    {
+      "version": 36,
+      "at": "2026-12-14T03:48:16.719Z",
+      "changes": [
+        "국내 iM증권: 새 파일 형식(형식2, 열 10개) 추가",
+        "국내 iM증권: 거래종류 분류 갱신 (입금 1 · 출금 0 · 제거 1)",
+        "국내 iM증권: 증권사 공통 분류 갱신"
+      ]
+    },
+    {
+      "version": 37,
+      "at": "2026-12-14T03:51:16.558Z",
+      "changes": [
+        "국내 신영증권: 거래종류 분류 갱신 (입금 1 · 출금 2 · 제거 2)",
+        "국내 신영증권: 증권사 공통 분류 갱신"
       ]
     }
   ]
