@@ -365,8 +365,10 @@
     map.memoCols = [...new Set((cols.memoCols || []).map(c => findHeader(header, [c], used)).filter(i => i >= 0))];
     map.profileMemoCount = (pc.memoCols || []).map(c => findHeader(header, [c])).filter(i => i >= 0).length;
     Object.keys(map).forEach(k => { if (map[k] === -1) delete map[k]; });
-    const complete = map.balanceCol !== undefined && ((map.depositCol !== undefined && map.withdrawalCol !== undefined) || map.signedAmountCol !== undefined);
-    return { map, complete };
+    const flows = (map.depositCol !== undefined && map.withdrawalCol !== undefined) || map.signedAmountCol !== undefined;
+    const complete = map.balanceCol !== undefined && flows;
+    // flows = 입금·출금(또는 ± 거래금액) 열은 있음. 잔액 열이 없어도 사람이 은행으로 고르면 은행형으로 읽는다(20261217-044)
+    return { map, complete, flows };
   }
 
   // 기존 증권 도구 BrokerAutoMapper.detect 와 같은 점수 규칙 (필수 4개 열 2점, 나머지 1점, 이름 일치 2.5점)
@@ -655,7 +657,10 @@
     // 증권 단서: 종목(명·코드) + 수량·단가 + 수수료 열이 함께 있으면 잔액 열 이름이 "잔액"이어도 은행이 아니다.
     //  사용자가 기관 칸에서 증권사를 고른 경우도 증권으로 본다.
     const secHint = looksLikeStockTable(header) || !!(pick && pick.kind === 'securities' && pick.name);
-    if (bank.complete && !hasDeposit && !broker.detected && !secHint) {
+    // 사람이 기관 칸에서 은행(또는 [은행형으로 읽기])을 고르면: 입금·출금 열만 있으면 은행형으로 읽는다 — 잔액 열이 없어도,
+    //  증권 단서가 있어도(사람 선택이 우선). 잔액 열이 없으면 잔액 검증 없이 기초잔액부터 계산하고 상태는 확인 필요(20261217-044, 대신 입출금 내역서).
+    const bankPicked = !!(pick && pick.kind === 'bank' && pick.name);
+    if (bankPicked ? bank.flows : (bank.complete && !hasDeposit && !broker.detected && !secHint)) {
       result.kind = 'bank';
       result.columns = bank.map;
       result.bankProfile = bankProfile;
@@ -664,6 +669,10 @@
       result.basis = nameHit && nameHit.bank ? `${fromName.source} → ${nameHit.bank}, 열 구조 은행형` : '열 구조 은행형, 은행 이름 미확인';
       if (!result.institution) result.messages.push(`은행 이름을 파일명에서 찾지 못했습니다${profile ? ` (열 구조는 ${profile.name} 형식과 같음 — 확인 후 입력)` : ''}.`);
       if (nameHit && !nameHit.bank) result.messages.push(`파일명은 증권사(${nameHit.securities})인데 열 구조는 은행형입니다.`);
+      if (bank.map.balanceCol === undefined) {
+        result.noBalance = true;
+        result.messages.push('이 파일에는 잔액 열이 없습니다 — 은행형(입금·출금 열)으로 읽고 잔액은 기초잔액부터 계산합니다. 전월 말 잔액을 기초잔액에 넣고 확인 완료를 누르세요.');
+      }
     } else if (broker.detected || looksLikeSecurities(header) || secName || looksLikeSecuritiesNoBalance(header) || secHint) {
       result.kind = 'securities';
       result.basis = broker.basis;

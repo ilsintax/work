@@ -51,6 +51,8 @@
 - 검증 9 (5단계 추가 적요): `node tests/run-memo.js` — 증권 추가 적요 1·2·열별 값 빼기·사전 반영(형식 memo)·같은 형식 자동 적용, 은행 열별 값 빼기
 - 검증 10 (기관 선택·형식 이름·웹페이지 표): `node tests/run-picker.js` — 웹페이지 제목 표 합치기, 고른 기관으로 다시 판별, 은행 이름 목록, 형식 이름
 - 검증 11 (웹페이지 xls 날짜): `node tests/run-html-date.js` — HTML 표의 글자 날짜 "YYYY/MM/DD"가 하루 앞으로 바뀌지 않는지(만든 표 + 대신 HTML 샘플이 있으면 결과 날짜 = 원본)
+- 검증 12 (증권거래상세): `node tests/run-trade-detail.js` — 원본 거래 1건 = 1줄, 결과 줄(잔액 보정 행 제외)이 정확히 한 묶음에 속함, 정산금액 합 = 결과 입금 − 출금, 비용 줄이 원래 거래 묶음에, 머리글에 통장 금액 열 이름 없음, 은행만이면 시트 없음
+- 검증 13 (044): `node tests/run-settlement-anchor.js` — 사람이 은행을 고른 잔액 열 없는 입출금 내역 = 은행형·확인 필요, 입출금 줄 잔액이 없을 때 입출금외 정산 줄 잔액으로 기초잔액·검증(입출금 줄에 잔액이 있으면 안 켜짐)
 - 샘플 위치: `samples/` 폴더(테스트·check-publish 모두 여기서 읽음, 없으면 루트). check-publish 는 샘플이 0개면 실패로 끝남(검사 없이 "고객 정보 없음"이 나오지 않게).
 - 사전 검사: `npm run check-dictionary [-- 파일]` — 화면에서 저장한 institutions.js 를 올리기 전에 검사(오류면 종료 코드 1). 구조 변환 저장: `node tools/check-dictionary.js --migrate`(먼저 백업)
 - 검증 4 (사전): `node tests/run-dictionary.js` — IM 열 지정·KB 수수료 포함·KB국민은행 적요 열을 사전에 반영 → 재판별 결과, 다른 계좌 불변, 저장 파일에 고객 정보 없음, 실제 사전 파일 불변

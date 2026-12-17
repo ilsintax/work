@@ -6,6 +6,9 @@
   'use strict';
   const E = root.BankbookEngine || (typeof require !== 'undefined' ? require('./engine.js') : null);
   const OUTPUT_HEADER = ['결제일', '입금', '출금', '잔액', '(참고용)잔액', '의뢰인/수취인'];
+  const SRC_MARK = '#원본행#'; // 증권거래상세용 숨은 열 머리글(결과에 나오지 않음)
+  const TRADE_DETAIL_HEADER = ['묶음번호', '계좌명', '결과 시트', '결과 줄', '결제일', '체결일', '거래구분', '원래 거래종류', '종목명', '종목코드',
+    '수량', '단가', '거래금액', '수수료', '제세금', '기타비용', '정산금액', '처리', '원본 파일', '원본 행'];
 
   // 레거시 엔진은 엑셀 날짜를 숫자나 글자로 받는다고 가정하므로 Date 셀을 글자로 바꿔 넘긴다.
   function normalizeCell(v) {
@@ -208,6 +211,8 @@
     const baseManual = !!cfg.baseBalanceManual;
     const independent = baseManual ? cpCount : Math.max(0, cpCount - 1);
     const reviewReasons = []; // 은행은 입금·출금이 열로 정해져 있어 잔액으로 추정하는 분류가 없다(기준점 수는 참고 정보로만 남김)
+    // 잔액 열이 없는 은행형(사람이 은행으로 고른 파일, 20261217-044): 검증할 잔액이 없으므로 항상 확인 필요
+    if (cfg.balanceCol === undefined) reviewReasons.push('원본에 잔액 열이 없어 잔액으로 검증할 수 없습니다 — 기초잔액(전월 말 잔액)을 확인한 뒤 "확인 완료"를 누르세요.');
     return {
       sheet, removed: null, issues, reviewReasons,
       verification: {
@@ -303,6 +308,67 @@
     return { data: [header, ...body], details, combined };
   }
 
+  // ---------------------------------------------------------------- 증권거래상세(편1)
+  // 세무프로그램 주식 설계 4-1: 원본 거래 1건 = 1줄. 결과 6열(수지라 형식)은 그대로 두고, 그 거래가 만든 결과 줄 번호를 함께 적는다.
+  //  세무프로그램이 매수 원금 + 수수료 줄을 한 묶음으로 보고 매매차익을 계산할 때 쓴다(주2·주3).
+  // 거래구분은 거래종류 글자로 대략 나눈 것(확정 아님) — 판단은 "원래 거래종류" 열로 한다. 위에서부터 처음 맞는 것.
+  const TRADE_KINDS = [
+    [/대출|융자|상환|담보/, '기타'], [/수수료|제세금|세금/, '기타'],
+    [/배당/, '배당'], [/이자/, '이자'],
+    [/매수/, '매수'], [/매도/, '매도'],
+    [/입고/, '입고'], [/출고/, '출고'],
+    [/청약|공모/, '기타'],
+    [/입금|출금|이체|대체|송금|이입|이출/, '입출금']
+  ];
+  const tradeKindOf = t => { const s = String(t || '').replace(/\s+/g, ''); const hit = TRADE_KINDS.find(([re]) => re.test(s)); return hit ? hit[1] : '기타'; };
+  function buildTradeDetail(x) {
+    const { DT, E: En, account, pairs, d3, conf, phase3, sheet, projection, srcCol, depositSet, withdrawalSet, removalSet } = x;
+    if (srcCol < 0 || !account.layout) return [];
+    const H = account.layout.header;
+    const codeCol = En.findHeader(H, ['종목코드', '종목번호', '단축코드', '표준코드']);
+    const tradeDateCol = En.findHeader(H, ['체결일', '체결일자', '매매일', '매매일자'], new Set([phase3.dateCol]));
+    const num = v => { const n = En.parseAmount(v); return n === null ? '' : n; };
+    const dateOf = v => En.parseDateCell(v) || En.text(v);
+    // 결과 줄 ← 원본 행: 잔액 보정 없이 만든 줄 차례(projection)를 최종 결과(보정 행이 끼었을 수 있음)의 줄 번호로 옮긴다
+    const keptBody = DT._getPhase5OrderedBody(x.kept, conf);
+    const finalIdx = [];
+    sheet.forEach((r, i) => { if (i && !String(r[5] || '').startsWith('(잔액보정)')) finalIdx.push(i); });
+    const out = new Map(); // 원본 행 → { rows: [엑셀 줄 번호], dep, wd }
+    (projection.outputMeta || []).forEach((m, k) => {
+      const src = (keptBody[m.sourceRowIndex] || [])[srcCol];
+      const fi = finalIdx[k];
+      if (src === undefined || fi === undefined) return;
+      const o = out.get(src) || { rows: [], dep: 0, wd: 0 };
+      o.rows.push(fi + 1); // 머리글이 1번 줄
+      o.dep += Number(sheet[fi][1]) || 0; o.wd += Number(sheet[fi][2]) || 0;
+      out.set(src, o);
+    });
+    const firstRow = new Map(); // 원본 행 → 처리된 행(비용 행 "… (비용)" 제외, 첫 번째)
+    d3.slice(1).forEach(r => {
+      const src = r[srcCol];
+      if (src === undefined || firstRow.has(src) || / \(비용\)$/.test(DT._normalizeTradeTypeValue(r[conf.tradeTypeCol]))) return;
+      firstRow.set(src, r);
+    });
+    const g = (r, k) => (phase3[k] === undefined || !r ? '' : r[phase3[k]]);
+    const extraOf = r => ['extraCostCol1', 'extraCostCol2', 'extraCostCol3'].reduce((s, k) => s + Math.abs((conf[k] === undefined ? 0 : En.parseAmount(r[conf[k]])) || 0), 0);
+    return pairs.map(p => {
+      const r = firstRow.get(p.src);
+      const o = out.get(p.src);
+      const raw = En.text(p.rec[phase3.tradeTypeCol]).trim();
+      const t = r ? DT._normalizeTradeTypeValue(r[conf.tradeTypeCol]) : '';
+      const handling = !r ? '제외(사전 규칙)' : removalSet.has(t) ? '입출금외' : depositSet.has(t) ? '입금' : withdrawalSet.has(t) ? '출금' : '미분류';
+      const net = o ? Math.round((o.dep - o.wd) * 100) / 100 : '';
+      return {
+        src: p.src, date: dateOf(g(r || p.rec, 'dateCol')), tradeDate: tradeDateCol >= 0 ? dateOf(p.rec[tradeDateCol]) : '',
+        kind: tradeKindOf(raw), tradeType: raw, stockName: En.text(g(p.rec, 'stockNameCol')).trim(), stockCode: codeCol >= 0 ? En.text(p.rec[codeCol]).trim() : '',
+        qty: num(g(r || p.rec, 'stockQtyCol')), price: num(g(r || p.rec, 'unitPriceCol')), amount: r ? num(r[conf.amountCol]) : num(g(p.rec, 'amountCol')),
+        fee: r && conf.feeCol !== undefined ? num(r[conf.feeCol]) : '', tax: r && conf.taxCol !== undefined ? num(r[conf.taxCol]) : '',
+        extra: r ? (extraOf(r) || '') : '', net, handling: handling === '입금' || handling === '출금' ? (o ? handling : '금액 0') : (handling === '입출금외' && o ? '입출금외(비용만 출금)' : handling),
+        resultRows: o ? o.rows : [], sourceRow: p.src + 1
+      };
+    });
+  }
+
   function convertSecurities(account, dictionary) {
     const L = legacy();
     const { DataTransformer: DT, BrokerAutoMapper: BAM, buildAutoClassifyConfig } = L;
@@ -371,6 +437,12 @@
       });
       if (moved) notes.push(`거래종류별 금액 열 적용 ${moved}행: ${abtRules.map(x => `${x.label} → "${data[0][x.col]}"${x.add.length ? ` + ${x.add.map(i => `"${data[0][i]}"`).join(' + ')}` : ''}${x.div.length ? ` ÷ "${data[0][x.div[0]]}"` : ''}`).join(', ')}`);
     }
+    // 증권거래상세(편1): 원본 행 번호를 맨 끝 숨은 열에 붙여, 전처리·비용 행·결과 줄 어디로 갔는지 거꾸로 찾는다.
+    //  결과 6열·적요·분류는 열 번호로만 읽으므로 이 열은 결과에 나오지 않는다. 머리글 이름 판별에 걸리지 않게 특수 이름.
+    //  (거래종류 글자로 금액을 만드는 형식은 금액 열이 data[0].length 자리에 새로 생기므로 그 뒤에 둔다)
+    const srcCol = Math.max(data[0].length, phase3.amountCol === undefined ? 0 : phase3.amountCol + 1);
+    data[0][srcCol] = SRC_MARK;
+    data.slice(1).forEach((r, k) => { r[srcCol] = pairs[k].src; });
     const hidden = addHiddenCostColumn(data, phase3, unit);
     if (hidden.details.length) notes.push(`정산금액과 차이 나는 숨은 비용 ${hidden.details.length}건(합계 ${roundTo(hidden.details.reduce((s, d) => s + d.amount, 0), unit).toLocaleString('ko-KR')})을 "(기타비용)" 출금 행으로 넣었습니다.`);
     if (hidden.combined) notes.push(`같은 날 여러 건을 한 번에 정산한 거래 ${hidden.combined}묶음 — 그날 마지막 잔액으로 검증합니다.`);
@@ -580,15 +652,20 @@
         d3.slice(1).forEach(row => {
           out.push(row);
           const raw = E.parseAmount(row[conf.balanceCol]);
-          const hasBal = raw !== null && E.text(row[conf.balanceCol]).trim() !== '' && raw !== 0;
+          const shown = raw !== null && E.text(row[conf.balanceCol]).trim() !== '';
+          const hasBal = shown && raw !== 0;
           const before = prevBal;
           if (hasBal) prevBal = raw;
           const t = DT._normalizeTradeTypeValue(row[conf.tradeTypeCol]);
           if (!rmSet0.has(t)) return;
           const cost = costKeys.reduce((sum, k) => sum + Math.abs(E.parseAmount(row[conf[k]]) || 0), 0);
           if (!(cost > 0)) return;
-          // 잔액이 정확히 그 비용만큼 줄었을 때만(요약 행의 수수료처럼 이미 다른 행에 반영된 비용은 넣지 않음)
-          if (!hasBal || before === null || Math.abs((before - cost) - raw) > unit * (1 + 1e-6)) return;
+          // 잔액이 정확히 그 비용만큼 줄었을 때만(요약 행의 수수료처럼 이미 다른 행에 반영된 비용은 넣지 않음).
+          // 잔액 0은 보통 '표시 없음'으로 보지만, 0이 적혀 있고 직전 잔액 − 비용 = 0 이면 비용을 내고 잔액이 바닥난 것이다
+          // (20261215-042: 유진 '출고' 수수료 5,000원으로 예수금 5,000 → 0 — 전에는 이 비용 행이 빠졌다).
+          const zeroAfterCost = shown && raw === 0 && before !== null && Math.abs(before - cost) <= unit * (1 + 1e-6);
+          if (!(hasBal || zeroAfterCost) || before === null || Math.abs((before - cost) - raw) > unit * (1 + 1e-6)) return;
+          if (zeroAfterCost) prevBal = 0;
           const c = row.slice();
           const ct = `${t} (비용)`;
           c[conf.tradeTypeCol] = ct;
@@ -607,14 +684,68 @@
         }
       }
     }
-    const split = DT.transformPhase4(d3, conf);
-    const sheet = DT.transformPhase5(split.kept, conf);
-    const v = DT.verifyPhase5(split.kept, conf);
-    sheet[0] = OUTPUT_HEADER.slice();
-    // 외화 계좌: 입금·출금·잔액을 센트 단위로 반올림(누적 계산의 부동소수 오차 제거, 예: 312262.49999999994 → 312262.5)
-    //  원화 계좌도 같은 처리(정수 금액이면 값 변화 없음, 소수 금액이 섞였을 때 49010248.489999995 같은 표시 방지)
-    sheet.slice(1).forEach(r => [1, 2, 3].forEach(i => { if (typeof r[i] === 'number') r[i] = Math.round(r[i] * 100) / 100; }));
-    const projection = DT._buildPhase5Projection(split.kept, { ...conf, balanceAdjustmentMode: null });
+    let split, sheet, v, projection;
+    const buildOutput = () => {
+      split = DT.transformPhase4(d3, conf);
+      sheet = DT.transformPhase5(split.kept, conf);
+      v = DT.verifyPhase5(split.kept, conf);
+      sheet[0] = OUTPUT_HEADER.slice();
+      // 외화 계좌: 입금·출금·잔액을 센트 단위로 반올림(누적 계산의 부동소수 오차 제거, 예: 312262.49999999994 → 312262.5)
+      //  원화 계좌도 같은 처리(정수 금액이면 값 변화 없음, 소수 금액이 섞였을 때 49010248.489999995 같은 표시 방지)
+      sheet.slice(1).forEach(r => [1, 2, 3].forEach(i => { if (typeof r[i] === 'number') r[i] = Math.round(r[i] * 100) / 100; }));
+      projection = DT._buildPhase5Projection(split.kept, { ...conf, balanceAdjustmentMode: null });
+    };
+    buildOutput();
+
+    // 입출금외 정산 줄의 잔액을 기준점으로(20261217-044, 사용자 "그 한칸 앞에 잔액이라고 판단하고 잔액흐름을 봐도 될거 같은데"):
+    //  입출금 줄에 원본 잔액이 하나도 없는 파일(예: 미래에셋 — 주식매도출고 줄 예수금 0, 그날 "주식매도입금" 정산 줄에만 예수금)은
+    //  입출금외(제거) 줄에 적힌 잔액을 그날 계산 잔액(그날 시작 포함) 중 하나와 맞춰 본다(아래 '입출금외 잔액 점검'과 같은 날 단위 규칙).
+    //  입출금 줄에 기준점이 하나라도 있으면 쓰지 않는다 → 기존 파일 결과는 그대로. 결과 줄·금액은 바꾸지 않고 기초잔액·판정만.
+    let anchorInfo = null;
+    const baseManual0 = cfg.baseAmountManual && cfg.baseAmount !== null && cfg.baseAmount !== undefined;
+    const removedAnchors = () => {
+      // 입출금 줄이 없는 시트(현금거래 없음)는 쓰지 않는다 — 결과·기초잔액 표시를 기존 그대로(신한 종합거래내역 (2) 시트)
+      if (noBalance || conf.balanceCol === undefined || projection.sheet.length <= 1 || projection.checkpoints.some(c => c.isCheckpoint)) return null;
+      const rm = new Set(conf.valuesToRemove.map(t => DT._normalizeTradeTypeValue(t)));
+      const dayOf = row => E.parseDateCell(row[conf.dateCol]) || E.text(row[conf.dateCol]).slice(0, 10);
+      const cps0 = projection.checkpoints;
+      const runsByDay = new Map(), anchors = [];
+      let k = 0, run = conf.baseAmount || 0;
+      d3.slice(1).forEach(row => {
+        const day = dayOf(row);
+        if (!runsByDay.has(day)) runsByDay.set(day, [run]);
+        if (!rm.has(DT._normalizeTradeTypeValue(row[conf.tradeTypeCol]))) {
+          const c = cps0[k++];
+          if (c) { run = c.calculatedBalance; runsByDay.get(day).push(run); }
+          return;
+        }
+        const raw = E.parseAmount(row[conf.balanceCol]);
+        if (raw === null || raw === 0 || E.text(row[conf.balanceCol]).trim() === '') return; // 잔액 0 = 표시 없음
+        anchors.push({ day, raw, pos: run, type: E.text(row[conf.tradeTypeCol]).trim() });
+      });
+      if (!anchors.length) return null;
+      const near = (a, b) => Math.abs(a - b) <= unit * (1 + 1e-6);
+      const fits = (a, shift) => (runsByDay.get(a.day) || []).some(r => near(a.raw, r + shift));
+      return { anchors, runsByDay, near, fits };
+    };
+    anchorInfo = removedAnchors();
+    if (anchorInfo && !baseManual0) {
+      // 기초잔액을 모르면: 첫 정산 줄 잔액 − 그날 계산 잔액 후보 중 가장 많은 정산 줄을 맞추는 값(같으면 그 줄 바로 앞 계산 잔액 기준)
+      const a0 = anchorInfo.anchors[0];
+      const cands = [...new Set([a0.raw - a0.pos, ...(anchorInfo.runsByDay.get(a0.day) || []).map(r => a0.raw - r)])];
+      let best = cands[0], bestN = -1;
+      cands.forEach(s => { const n = anchorInfo.anchors.filter(a => anchorInfo.fits(a, s)).length; if (n > bestN) { best = s; bestN = n; } });
+      if (Math.abs(best) > unit * (1e-6)) {
+        cfg.baseAmount = roundTo((conf.baseAmount || 0) + best, unit);
+        conf = { ...conf, baseAmount: cfg.baseAmount };
+        buildOutput();
+        anchorInfo = removedAnchors();
+      }
+    }
+    const anchorBad = anchorInfo ? anchorInfo.anchors.filter(a => !anchorInfo.fits(a, 0)) : [];
+    if (anchorInfo) {
+      notes.push(`입출금 줄에 원본 잔액이 없어, 입출금외 정산 줄(${[...new Set(anchorInfo.anchors.map(a => a.type))].join(', ')})의 잔액 ${anchorInfo.anchors.length}곳으로 잔액을 확인했습니다${anchorBad.length ? ` — ${anchorBad.length}곳 다름` : ' — 모두 맞음'}.`);
+    }
 
     // 하루 단위 검증: 같은 날 안의 순서·합산 정산 때문에 생기는 중간 차이는 넘기고, 날짜별 마지막 잔액으로 판정한다.
     // 허용오차는 통화별(원화 1원, 외화 0.01).
@@ -629,6 +760,13 @@
     const adjustRows = sheet.slice(1).filter(r => String(r[5] || '').startsWith('(잔액보정)')).length;
     const earlyReasons = [];
     let isCorrect = dayMismatches.length === 0 && (!lastDay || !over(lastDay));
+    // 정산 줄 기준점(위 anchorInfo): 하나라도 그날 계산 잔액과 안 맞으면 잔액 불일치
+    const anchorBadDays = [...new Set(anchorBad.map(a => a.day))];
+    if (anchorBad.length) {
+      isCorrect = false;
+      const fa = anchorBad[0];
+      notes.push(`입출금외 정산 줄의 잔액이 그날 계산 잔액과 ${anchorBadDays.length}개 날짜에서 다릅니다(처음 ${fa.day}, 원본 ${roundTo(fa.raw, unit).toLocaleString('ko-KR')}). 원본에 빠진 입출금이 있거나 분류·기초잔액이 틀렸을 수 있습니다.`);
+    }
     if (adjustRows) {
       isCorrect = true;
       earlyReasons.push(`잔액 보정 행 ${adjustRows}개를 넣었습니다(원본 거래내역에 없는 금액). 누락된 거래가 있는지 확인하세요.`);
@@ -727,7 +865,7 @@
     }
     if (proc.balanceBasis) notes.push('예외 규칙: 입금/출금을 사전 목록이 아니라 잔액 기준으로 분류했습니다.');
     const cps = projection.checkpoints;
-    const cpCount = cps.filter(c => c.isCheckpoint).length;
+    const cpCount = cps.filter(c => c.isCheckpoint).length + (anchorInfo ? anchorInfo.anchors.length : 0);
     const baseManual = cfg.baseAmountManual && cfg.baseAmount !== null && cfg.baseAmount !== undefined;
     const independent = baseManual ? cpCount : Math.max(0, cpCount - 1);
     const weakNote = `잔액으로 확인할 기준점이 부족합니다(원본 잔액이 있는 행 ${cpCount}개${!baseManual && cpCount ? ', 그중 1개는 기초잔액 계산에 사용' : ''}). 전월 말 잔액을 기초잔액에 입력하면 첫 거래부터 검증합니다.`;
@@ -789,17 +927,26 @@
       const amt = DT._toNumber(row[conf.amountCol]);
       if (!amt) nonCash.push(toNonCash(row, '금액 0'));
     });
+    // 정산 줄 기준점만 있는 파일: 기말 표시 = 마지막 정산 줄 잔액(원본)과 그 줄 바로 앞 계산 잔액(맞으면 같은 값)
+    const anchorEnd = anchorInfo ? (a => {
+      const calc = anchorInfo.fits(a, 0) ? a.raw : a.pos;
+      return { calculated: Math.round(calc * 100) / 100, original: a.raw, diff: Math.round((a.raw - calc) * 100) / 100 };
+    })(anchorInfo.anchors[anchorInfo.anchors.length - 1]) : null;
+    const tradeDetail = buildTradeDetail({ DT, E, account, pairs, d3, conf, phase3, sheet, projection, kept: split.kept, srcCol: d3[0].indexOf(SRC_MARK), depositSet, withdrawalSet, removalSet });
 
     return {
-      sheet, issues, notes, evidence, typeInfo, noBalance, mapping: phase3, tradeTypes: allTypes, unassigned, nonCash, reviewReasons, currency: account.currency || null, tolerance: unit, adjustRows,
+      sheet, issues, notes, evidence, typeInfo, noBalance, mapping: phase3, tradeTypes: allTypes, unassigned, nonCash, tradeDetail, reviewReasons, currency: account.currency || null, tolerance: unit, adjustRows,
       removed: split.removed, classification: cfg.classification,
       verification: {
         checkpointCount: cpCount, independentCheckpoints: independent, baseManual,
         isCorrect, legacyFinalCorrect: !!v.isCorrect, baseBalance: cfg.baseAmount,
         // 기말 잔액 표시는 기존 도구와 같이 "원본 잔액이 있는 마지막 행" 기준. 보정 행을 넣었으면 그 시점 잔액이 원본과 같아진다.
-        calculated: (c => (typeof c === 'number' ? Math.round(c * 100) / 100 : c))(adjustRows ? v.original : v.calculated), original: v.original, diff: adjustRows ? 0 : (v.diff || 0),
-        mismatchCount: dayMismatches.length, intradayDiffCount: intraday.length, mismatchRows, missingSide,
-        firstMismatch: dayMismatches[0] ? { date: dayMismatches[0].date, diff: dayMismatches[0].diff } : null
+        ...(anchorEnd || {
+          calculated: (c => (typeof c === 'number' ? Math.round(c * 100) / 100 : c))(adjustRows ? v.original : v.calculated), original: v.original, diff: adjustRows ? 0 : (v.diff || 0)
+        }),
+        mismatchCount: dayMismatches.length + anchorBadDays.length, intradayDiffCount: intraday.length, mismatchRows, missingSide,
+        firstMismatch: dayMismatches[0] ? { date: dayMismatches[0].date, diff: dayMismatches[0].diff } : anchorBad[0] ? { date: anchorBad[0].day, diff: anchorBad[0].raw - anchorBad[0].pos } : null,
+        ...(anchorInfo ? { settlementCheckpoints: anchorInfo.anchors.length } : {})
       }
     };
   }
@@ -1035,7 +1182,17 @@
     const nws = XLSX.utils.aoa_to_sheet(nonCashRows); fmt(nws);
     XLSX.utils.book_append_sheet(wb, nws, safeSheetName('입출금외내역', used));
 
-    list.filter(a => a.output.sheet.length > 1).forEach(a => { const ws = XLSX.utils.aoa_to_sheet(a.output.sheet); fmt(ws); XLSX.utils.book_append_sheet(wb, ws, safeSheetName(a.title, used)); });
+    const sheetOf = new Map();
+    list.filter(a => a.output.sheet.length > 1).forEach(a => { const ws = XLSX.utils.aoa_to_sheet(a.output.sheet); fmt(ws); const nm = safeSheetName(a.title, used); sheetOf.set(a, nm); XLSX.utils.book_append_sheet(wb, ws, nm); });
+    // 증권거래상세(편1): 증권 원본 거래 1건 = 1줄, 그 거래가 만든 결과 줄 번호. 머리글에 '입금·출금·잔액'을 쓰지 않는다
+    //  (세무프로그램 통장 읽기가 그 이름으로 통장 시트를 알아보므로 이 시트를 통장으로 읽지 않게).
+    const detailRows = [TRADE_DETAIL_HEADER.slice()];
+    let bundle = 0;
+    list.filter(a => a.kind !== 'bank').forEach(a => (a.output.tradeDetail || []).forEach(d => {
+      detailRows.push([++bundle, a.title, sheetOf.get(a) || '', d.resultRows.join(','), d.date, d.tradeDate, d.kind, d.tradeType, d.stockName, d.stockCode,
+        d.qty, d.price, d.amount, d.fee, d.tax, d.extra, d.net, d.handling, `${a.fileName}${a.sheetName ? ' / ' + a.sheetName : ''}`, d.sourceRow]);
+    }));
+    if (detailRows.length > 1) { const dws = XLSX.utils.aoa_to_sheet(detailRows); fmt(dws); XLSX.utils.book_append_sheet(wb, dws, safeSheetName('증권거래상세', used)); }
     if (options.includeOriginal) {
       list.forEach(a => {
         const L = a.layout;
@@ -1046,7 +1203,7 @@
     return wb;
   }
 
-  const api = { manualSplit, unsplitAccount, SEC_MAP_KEYS, OUTPUT_HEADER, normalizeCell, createAccount, convertAccount, rebuildAccount, rebuildAccounts, buildAccounts, buildWorkbook, safeSheetName };
+  const api = { manualSplit, unsplitAccount, SEC_MAP_KEYS, OUTPUT_HEADER, TRADE_DETAIL_HEADER, normalizeCell, createAccount, convertAccount, rebuildAccount, rebuildAccounts, buildAccounts, buildWorkbook, safeSheetName };
   root.BankbookConvert = api;
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
 })(typeof window !== 'undefined' ? window : globalThis);

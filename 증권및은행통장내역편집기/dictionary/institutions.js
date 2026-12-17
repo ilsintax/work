@@ -2,8 +2,8 @@
 // 이 파일을 저장소의 dictionary/institutions.js 와 교체해 올리면 팀 전체에 적용됩니다.
 // 아래 { } 안은 순수 JSON 입니다.
 (function (root) { root.BANKBOOK_DICTIONARY = {
-  "version": 37,
-  "updatedAt": "2026-12-14T03:51:16.558Z",
+  "version": 38,
+  "updatedAt": "2026-12-17T01:00:00.000Z",
   "source": "reference/stockbalance/index.html BrokerAutoMapper (2026-11-10 추출)",
   "abbreviations": [
     {
@@ -3176,6 +3176,7 @@
             ],
             "removalTypes": [
               "공모주입고",
+              "타사이체입고",
               "타사이체출고"
             ]
           }
@@ -4695,6 +4696,13 @@
       "changes": [
         "국내 신영증권: 거래종류 분류 갱신 (입금 1 · 출금 2 · 제거 2)",
         "국내 신영증권: 증권사 공통 분류 갱신"
+      ]
+    },
+    {
+      "version": 38,
+      "at": "2026-12-17T01:00:00.000Z",
+      "changes": [
+        "국내 한국투자증권 형식2: 거래종류 분류에 '타사이체입고'(주식 이동, 금액 0) → 제거 추가 — 입금으로 추정돼 잔액 0이 기준점이 되던 문제"
       ]
     }
   ]
