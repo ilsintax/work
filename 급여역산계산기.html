@@ -725,17 +725,20 @@ function findGrossPay(targetNetPay, dependents) {
         }
         return x;
     };
-    exact = smallestBelow(exact);
-    // 과세급여 1천만원 경계: 초과분 계산식에서 세액이 25,000원 이상 한꺼번에 늘어 30,000원 범위로는 부족할 수 있음
-    // → 과세급여가 정확히 1천만원인 세전 금액에서 이미 목표에 닿으면 그 아래에서 다시 찾는다.
+    // 찾으면 그 금액에서 다시 아래 30,000원을 본다(더 작은 금액이 없을 때까지) — 2026-12-22 코덱스 독립 검토로 고침
+    const lowest = (x) => { let y = x, z; while ((z = smallestBelow(y)) < y) y = z; return y; };
+    exact = lowest(exact);
+    // 과세급여 1천만원 경계: 1천만원부터는 표 대신 계산식이라 세액이 한꺼번에 늘어 실수령액이 떨어진다.
+    // 그래서 1천만원 '바로 아래'(g10 - 1)의 실수령액이 1천만원 때보다 크다 → g10 - 1에서 목표에 닿으면 그 아래에서 다시 찾는다.
+    // (2026-12-22 고침: 예전엔 net(g10)으로 봐서 놓침 — 예: 2026-12 가족 1명 목표 7,532,503 → 9,996,453을 놓치고 10,048,623)
     const g10 = 10000000 + getDeductions(10000000, dependents).nonTaxable;
-    if (exact > g10 && net(g10) >= targetNetPay) {
-        let a = 0, b = g10;
+    if (exact >= g10 && net(g10 - 1) >= targetNetPay) {
+        let a = 0, b = g10 - 1;
         while (b - a > 1) {
             const m = Math.floor((a + b) / 2);
             if (net(m) >= targetNetPay) b = m; else a = m;
         }
-        if (net(b) === targetNetPay) exact = Math.min(exact, smallestBelow(b));
+        if (net(b) === targetNetPay) exact = Math.min(exact, lowest(b));
     }
     return getDeductions(exact, dependents);
 }
@@ -761,6 +764,10 @@ function runCalculation() {
 
     if (targetNetPay <= 0 || dependents <= 0) {
         alert('목표 실수령액과 부양가족 수를 정확히 입력해주세요.');
+        return;
+    }
+    if (targetNetPay > 1000000000) {   // 2026-12-22: 아주 큰 값은 탐색이 오래 걸리고 끝전이 틀어질 수 있어 10억원까지만
+        alert('목표 실수령액은 1,000,000,000원까지만 계산합니다.');
         return;
     }
     const childCount = parseNumber(document.getElementById('childCount').value);
