@@ -128,7 +128,7 @@
       <div class="flex flex-col gap-4 md:flex-row md:items-end md:justify-between">
         <div class="space-y-3">
           <p class="mini-label">Foreign Stock Worksheet Builder</p>
-          <h1 class="text-3xl md:text-3xl font-extrabold tracking-tight">외국주식 매매차손익 평가기(260903최종업데이트)</h1>
+          <h1 class="text-3xl md:text-4xl font-extrabold tracking-tight">외국주식 매매차손익 평가기</h1>
           <p class="text-slate-600 max-w-3xl leading-7">
             엑셀 파일을 업로드한 뒤 주식명 셀, 제목행, 거래일자, 적요, 차변, 대변, 잔액을 선택하면
             각 시트의 주식명을 읽어 종목별 상세 시트와 일자별 손익집계 시트를 새 엑셀로 만듭니다.
@@ -1054,7 +1054,8 @@
       if (!parts.length) return null;
 
       const pricePart = parts.find((part) => part.includes('@'));
-      const priceMatch = pricePart ? pricePart.match(/@\s*([0-9,]+)/) : null;
+      // 외화 단가는 소수점이 있음(예: @359.786) — 2026-12-18 소수점 아래를 버리던 오류 수정
+      const priceMatch = pricePart ? pricePart.match(/@\s*([0-9][0-9,]*(?:\.[0-9]+)?)/) : null;
       const qtyPart = parts.find((part) => !/잔고/.test(part) && /([0-9,]+)\s*주/.test(part));
       const qtyMatch = qtyPart ? qtyPart.match(/([0-9,]+)\s*주/) : null;
       const balancePart = parts.find((part) => /잔고/.test(part));
@@ -1477,7 +1478,8 @@
         const debitAmount = parseNumeric(row[state.selections.debitCol.col]);
         const creditAmount = parseNumeric(row[state.selections.creditCol.col]);
         const direction = debitAmount > 0 ? 'buy' : creditAmount > 0 ? 'sell' : parsedDesc.directionFromText;
-        const foreignAmount = parsedDesc.quantity * parsedDesc.unitPrice;
+        // 소수 단가(@359.786) × 수량의 부동소수 오차(…00000006)를 소수 6자리에서 정리 (2026-12-18)
+        const foreignAmount = Math.round(parsedDesc.quantity * parsedDesc.unitPrice * 1e6) / 1e6;
         const localAmount = direction === 'buy' ? debitAmount : creditAmount;
 
         if (!direction) {
