@@ -3,7 +3,7 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>사업소득 3.3% 역산 계산기</title>
+    <title>사업소득 역산 계산기</title>
     <!-- Tailwind CSS -->
     <script src="https://cdn.tailwindcss.com"></script>
     <script src="https://cdn.jsdelivr.net/npm/exceljs/dist/exceljs.min.js"></script>
@@ -46,9 +46,27 @@
         <!-- 공통 헤더 -->
         <div class="bg-blue-600 p-6 text-center shrink-0">
             <h1 class="text-2xl font-bold text-white tracking-tight flex items-center justify-center gap-2">
-                <span id="headerTitle">사업소득 3.3% 역산 계산기</span>
+                <span id="headerTitle">사업소득 역산 계산기</span>
             </h1>
             <p id="headerSubtitle" class="text-blue-100 text-sm mt-2 opacity-90">원단위 절사 오차를 자동 보정합니다</p>
+        </div>
+
+        <!-- 지급일·업종 → 세율 (2026-12-22 개정 소득세법 제129조: 2027-01-01 이후 지급분 3% → 2%) -->
+        <div class="bg-blue-50 border-b border-blue-100 px-6 py-4 shrink-0 text-sm">
+            <div class="flex flex-wrap gap-3 items-end">
+                <label class="font-semibold text-gray-600">실제 지급일<br>
+                    <input type="date" id="payDate" class="mt-1 border border-gray-300 rounded-lg px-2 py-1 bg-white font-normal">
+                </label>
+                <label class="font-semibold text-gray-600 flex-grow">업종<br>
+                    <select id="bizKind" class="mt-1 w-full border border-gray-300 rounded-lg px-2 py-1 bg-white font-normal">
+                        <option value="일반">일반 (아래 업종이 아닌 것)</option>
+                        <option value="의료">의료보건 용역 (851101)</option>
+                        <option value="3%">보험모집·음료품배달·방문판매 (940906~940908)</option>
+                    </select>
+                </label>
+            </div>
+            <p id="rateInfo" class="mt-2 font-bold text-blue-700"></p>
+            <p class="mt-1 text-xs text-gray-500">귀속월이 아니라 실제로 준 날로 세율이 정해집니다. 지급일이나 업종이 섞여 있으면 나눠서 계산하세요. 봉사료(5%)와 외국인 직업운동가(20%)는 이 계산기로 계산하지 않습니다.</p>
         </div>
 
         <!-- 스크롤 가능한 본문 영역 -->
@@ -95,8 +113,8 @@
                         </div>
                     </div>
                     <div class="space-y-2 text-sm">
-                        <div class="flex justify-between text-gray-600"><span>사업소득세 (3%)</span><span class="font-medium">- <span id="resTax1">0</span> 원</span></div>
-                        <div class="flex justify-between text-gray-600"><span>지방소득세 (0.3%)</span><span class="font-medium">- <span id="resTax2">0</span> 원</span></div>
+                        <div class="flex justify-between text-gray-600"><span>사업소득세</span><span class="font-medium">- <span id="resTax1">0</span> 원</span></div>
+                        <div class="flex justify-between text-gray-600"><span>지방소득세</span><span class="font-medium">- <span id="resTax2">0</span> 원</span></div>
                         <div class="border-t border-gray-200 my-2 pt-2 flex justify-between text-gray-800 font-semibold">
                             <span class="text-gray-500">검증 (실제 지급액)</span><span><span id="resPostTax">0</span> 원</span>
                         </div>
@@ -191,28 +209,51 @@
             return Math.floor(value / 10) * 10;
         }
 
+        // 세율(%): 귀속월이 아니라 지급일로 가른다. 지급일이 없거나 이상하면 null(짐작하지 않음)
+        // 근거: 소득세법 제129조제1항제3호(법률 제22151호, 2026-12-22 공포) · 부칙 제16조(2027-01-01 이후 지급분부터)
+        // 원천신고도우미 BIZ.rateOf 와 같은 규칙 — 한쪽을 고치면 다른 쪽도 고친다
+        function rateOf(kind, payDate) {
+            if (!/^\d{4}-\d{2}-\d{2}$/.test(payDate || '')) return null;
+            return kind !== '일반' || payDate < '2027-01-01' ? 3 : 2;
+        }
+
+        // 세전 → 세액 (10원 미만 버림). 의료보건 용역만 소득세 1,000원 미만이면 떼지 않음(소득세법 제86조, 시행령 제149조의3)
+        function taxOf(preTax, rate, kind) {
+            let tax1 = Math.floor(preTax * rate / 1000) * 10;
+            if (kind === '의료' && tax1 < 1000) tax1 = 0;
+            const tax2 = Math.floor(tax1 / 100) * 10;
+            return { preTax, tax1, tax2, postTax: preTax - tax1 - tax2 };
+        }
+
         // 역산 핵심 함수 (단건/일괄 공통 사용)
-        function calculateReverseTax(targetPostTax) {
-            if (isNaN(targetPostTax) || targetPostTax <= 0) return null;
+        function calculateReverseTax(targetPostTax, rate, kind) {
+            if (isNaN(targetPostTax) || targetPostTax <= 0 || !rate) return null;
+            if (kind === '의료' && taxOf(targetPostTax, rate, kind).tax1 === 0) return taxOf(targetPostTax, rate, kind);
 
-            let preTaxGuess = Math.floor(targetPostTax / 0.967);
-            let tax1 = 0, tax2 = 0, calcPostTax = 0, diff = 0;
-            let iterations = 0;
-            const MAX_ITERATIONS = 100;
-
-            while (iterations < MAX_ITERATIONS) {
-                tax1 = roundDown10(preTaxGuess * 0.03);
-                tax2 = roundDown10(tax1 * 0.1);
-                calcPostTax = preTaxGuess - tax1 - tax2;
-                diff = targetPostTax - calcPostTax;
-
-                if (diff === 0) break;
-                preTaxGuess += diff;
-                iterations++;
+            let preTaxGuess = Math.floor(targetPostTax / (1 - rate * 1.1 / 100));
+            for (let i = 0; i < 100; i++) {
+                const r = taxOf(preTaxGuess, rate, kind);
+                if (r.postTax === targetPostTax) return r;
+                preTaxGuess += targetPostTax - r.postTax;
             }
+            return null; // 에러
+        }
 
-            if (iterations >= MAX_ITERATIONS) return null; // 에러
-            return { preTax: preTaxGuess, tax1: tax1, tax2: tax2, postTax: calcPostTax };
+        // --- 지급일·업종 선택 ---
+        const payDateEl = document.getElementById('payDate');
+        const bizKindEl = document.getElementById('bizKind');
+        function currentRate() { return rateOf(bizKindEl.value, payDateEl.value); }
+        function rateLabels() {
+            const rate = currentRate();
+            return rate ? [`${rate}%`, `0.${rate}%`, `${rate}.${rate}%`] : ['?', '?', '?'];
+        }
+        function rateText() { return `지급일 ${payDateEl.value} · ${bizKindEl.options[bizKindEl.selectedIndex].text} · 세율 ${rateLabels()[2]}`; }
+        function onRateChange() {
+            const [r1, r2, sum] = rateLabels();
+            document.getElementById('rateInfo').innerText = currentRate() ? `적용 세율 ${sum} (소득세 ${r1} + 지방소득세 ${r2})` : '지급일을 넣어야 세율이 정해집니다';
+            // 이미 나온 결과가 옛 세율로 남지 않게 다시 계산한다
+            if (directInputResults.length) recalcDirectResults();
+            if (!document.getElementById('batch-step-5').classList.contains('hidden')) generateFinalResults();
         }
 
         // --- 단건 계산 UI 로직 ---
@@ -226,7 +267,8 @@
 
         function executeSingleCalc() {
             let val = parseInt(inputEl.value.replace(/,/g, ''), 10);
-            let result = calculateReverseTax(val);
+            if (!currentRate()) { alert("지급일을 먼저 넣어 주세요."); payDateEl.focus(); return; }
+            let result = calculateReverseTax(val, currentRate(), bizKindEl.value);
             
             if(!result) {
                 alert("정확한 금액을 입력해주세요.");
@@ -304,8 +346,8 @@
             });
             columns.push(
                 { key: 'preTax', label: '\uC138\uC804 \uC5ED\uC0B0\uC561', numeric: true },
-                { key: 'tax1', label: '\uC0AC\uC5C5\uC18C\uB4DD\uC138(3%)', numeric: true },
-                { key: 'tax2', label: '\uC9C0\uBC29\uC18C\uB4DD\uC138(0.3%)', numeric: true },
+                { key: 'tax1', label: `사업소득세(${rateLabels()[0]})`, numeric: true },
+                { key: 'tax2', label: `지방소득세(${rateLabels()[1]})`, numeric: true },
                 { key: 'postTax', label: '\uC2E4\uC9C0\uAE09\uC561(\uC138\uD6C4)', numeric: true }
             );
             return columns;
@@ -322,7 +364,7 @@
 
                 if (!name || isNaN(amount) || amount <= 0) return;
 
-                const res = calculateReverseTax(amount);
+                const res = calculateReverseTax(amount, currentRate(), bizKindEl.value);
                 if (!res) return;
 
                 const item = {
@@ -560,75 +602,12 @@
         }
 
         function processStep4() {
+            if (!currentRate()) { alert("지급일을 먼저 넣어 주세요."); payDateEl.focus(); return; }
             generateFinalResults();
             goToBatchStep(5);
         }
 
         // Step 5 처리: 최종 계산 및 렌더링
-        function generateFinalResults() {
-            const container = document.getElementById('tableContainer5');
-            let html = `<table id="finalDataTable"><thead><tr>`;
-            
-            // 헤더 구성
-            html += `<th>이름</th>`;
-            batchData.colExtras.forEach(cIdx => { html += `<th>${batchData.headers[cIdx]}</th>`; });
-            html += `<th>세전 역산액</th><th>사업소득세(3%)</th><th>지방소득세(0.3%)</th><th>실지급액(세후)</th>`;
-            html += `</tr></thead><tbody>`;
-
-            batchData.dataRows.forEach(row => {
-                let name = (row[batchData.colName] || '').trim();
-                let amountStr = (row[batchData.colAmount] || '').replace(/[^0-9]/g, '');
-                let amount = parseInt(amountStr, 10);
-                
-                // 이름이 비어있거나 금액이 유효하지 않은(없는) 행은 무시하고 건너뜀
-                if (!name || isNaN(amount) || amount <= 0) {
-                    return; 
-                }
-                
-                let trHtml = `<tr><td>${name}</td>`;
-                batchData.colExtras.forEach(cIdx => { trHtml += `<td>${row[cIdx] || ''}</td>`; });
-
-                let res = calculateReverseTax(amount);
-                if(res) {
-                    trHtml += `<td class="font-bold text-blue-700">${res.preTax.toLocaleString('ko-KR')}</td>`;
-                    trHtml += `<td>${res.tax1.toLocaleString('ko-KR')}</td>`;
-                    trHtml += `<td>${res.tax2.toLocaleString('ko-KR')}</td>`;
-                    trHtml += `<td>${res.postTax.toLocaleString('ko-KR')}</td>`;
-                } else {
-                    trHtml += `<td colspan="4" class="text-red-500 text-sm">계산 실패</td>`;
-                }
-                trHtml += `</tr>`;
-                
-                html += trHtml;
-            });
-            html += `</tbody></table>`;
-            container.innerHTML = html;
-        }
-
-        // 결과 클립보드 복사 기능
-        function copyResultTable() {
-            const table = document.getElementById('finalDataTable');
-            let text = "";
-            for(let i=0; i<table.rows.length; i++) {
-                let rowText = [];
-                for(let j=0; j<table.rows[i].cells.length; j++) {
-                    // 숫자 포맷용 콤마를 엑셀 복사를 위해 제거하려면 여기서 처리할 수 있으나, 
-                    // 엑셀은 콤마 있는 숫자도 잘 인식하므로 그대로 둡니다.
-                    rowText.push(table.rows[i].cells[j].innerText);
-                }
-                text += rowText.join('\t') + '\n';
-            }
-            
-            // textarea 트릭을 사용하여 복사
-            const tempElem = document.createElement('textarea');
-            tempElem.value = text;
-            document.body.appendChild(tempElem);
-            tempElem.select();
-            document.execCommand('copy');
-            document.body.removeChild(tempElem);
-            
-            alert("엑셀 호환 표 형식이 복사되었습니다.\n엑셀에 붙여넣기(Ctrl+V) 하세요!");
-        }
         function generateFinalResults() {
             const container = document.getElementById('tableContainer5');
             buildFinalResultsData();
@@ -721,12 +700,12 @@
             const columns = getFinalTableColumns();
             const headerLabels = columns.map(col => col.label);
 
-            worksheet.addRow(['\uC0AC\uC5C5\uC18C\uB4DD 3.3% \uC5ED\uC0B0 \uACC4\uC0B0 \uACB0\uACFC']);
+            worksheet.addRow([`사업소득 ${rateLabels()[2]} 역산 계산 결과`]);
             worksheet.mergeCells(1, 1, 1, columns.length);
             worksheet.getCell(1, 1).font = { name: 'Malgun Gothic', size: 16, bold: true, color: { argb: 'FF1D4ED8' } };
             worksheet.getCell(1, 1).alignment = { vertical: 'middle', horizontal: 'center' };
 
-            worksheet.addRow([`\uC0DD\uC131\uC77C\uC2DC: ${new Date().toLocaleString('ko-KR')}`]);
+            worksheet.addRow([`${rateText()} / \uC0DD\uC131\uC77C\uC2DC: ${new Date().toLocaleString('ko-KR')}`]);
             worksheet.mergeCells(2, 1, 2, columns.length);
             worksheet.getCell(2, 1).font = { name: 'Malgun Gothic', size: 10, color: { argb: 'FF6B7280' } };
             worksheet.getCell(2, 1).alignment = { horizontal: 'right' };
@@ -912,13 +891,32 @@
             return [
                 { key: 'name', label: '\uC774\uB984', numeric: false },
                 { key: 'preTax', label: '\uC138\uC804 \uC5ED\uC0B0\uC561', numeric: true },
-                { key: 'tax1', label: '\uC0AC\uC5C5\uC18C\uB4DD\uC138(3%)', numeric: true },
-                { key: 'tax2', label: '\uC9C0\uBC29\uC18C\uB4DD\uC138(0.3%)', numeric: true },
+                { key: 'tax1', label: `사업소득세(${rateLabels()[0]})`, numeric: true },
+                { key: 'tax2', label: `지방소득세(${rateLabels()[1]})`, numeric: true },
                 { key: 'postTax', label: '\uC2E4\uC9C0\uAE09\uC561(\uC138\uD6C4)', numeric: true }
             ];
         }
 
+        // 지급일·업종을 바꾸면 이미 나온 표를 같은 세후 금액으로 다시 계산한다
+        function recalcDirectResults() {
+            if (!currentRate()) {
+                directInputResults = []; directInputSummary = null;
+                document.getElementById('directResultTableContainer').innerHTML = '';
+                document.getElementById('singleResultArea').classList.add('hidden');
+                return;
+            }
+            const summary = { preTax: 0, tax1: 0, tax2: 0, postTax: 0, count: 0 };
+            directInputResults = directInputResults.map(item => ({ name: item.name, ...calculateReverseTax(item.postTax, currentRate(), bizKindEl.value) }));
+            directInputResults.forEach(item => {
+                ['preTax', 'tax1', 'tax2', 'postTax'].forEach(k => { summary[k] += item[k]; });
+                summary.count += 1;
+            });
+            directInputSummary = summary;
+            renderDirectResultTable();
+        }
+
         function executeDirectCalc() {
+            if (!currentRate()) { alert("지급일을 먼저 넣어 주세요."); payDateEl.focus(); return; }
             const rows = Array.from(document.querySelectorAll('#directInputRows > div'));
             const results = [];
             const summary = { preTax: 0, tax1: 0, tax2: 0, postTax: 0, count: 0 };
@@ -931,7 +929,7 @@
                 if (!name && !amountText) return;
                 if (!name || isNaN(amount) || amount <= 0) return;
 
-                const result = calculateReverseTax(amount);
+                const result = calculateReverseTax(amount, currentRate(), bizKindEl.value);
                 if (!result) return;
 
                 const item = {
@@ -1048,7 +1046,7 @@
             worksheet.getCell(1, 1).font = { name: 'Malgun Gothic', size: 16, bold: true, color: { argb: 'FF1D4ED8' } };
             worksheet.getCell(1, 1).alignment = { vertical: 'middle', horizontal: 'center' };
 
-            worksheet.addRow([`\uC0DD\uC131\uC77C\uC2DC: ${new Date().toLocaleString('ko-KR')}`]);
+            worksheet.addRow([`${rateText()} / \uC0DD\uC131\uC77C\uC2DC: ${new Date().toLocaleString('ko-KR')}`]);
             worksheet.mergeCells(2, 1, 2, columns.length);
             worksheet.getCell(2, 1).font = { name: 'Malgun Gothic', size: 10, color: { argb: 'FF6B7280' } };
             worksheet.getCell(2, 1).alignment = { horizontal: 'right' };
@@ -1175,6 +1173,12 @@
 
         initializeDirectInputView();
         window.addEventListener('resize', updateDirectViewLayout);
+
+        // 시작: 지급일은 오늘로 채우고 세율을 보여 준다
+        (() => { const d = new Date(); payDateEl.value = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; })();
+        payDateEl.addEventListener('change', onRateChange);
+        bizKindEl.addEventListener('change', onRateChange);
+        onRateChange();
     </script>
 </body>
 </html>
